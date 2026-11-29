@@ -23,6 +23,7 @@ public:
         std::function<void(std::string host, std::string port, std::string resource)>;
     using PrepareConnectionHandler = std::function<void(ConnectionReadyHandler ready)>;
 
+    // cppcheck-suppress duplInheritedMember
     static std::shared_ptr<ReconnectingSecureWebSocketClient> create(executor::Executor &executor);
 
     ReconnectingSecureWebSocketClient(const ReconnectingSecureWebSocketClient &) = delete;
