@@ -76,7 +76,7 @@ jobs:
       - name: Check function coverage >= ${{ env.MIN_FUNCTION_COVERAGE }}%
         run: |
           read -r hit total < <(lcov --summary build/tests-coverage/coverage-src.info 2>&1 |
-            sed -nE 's/.*functions\.*: .*\(([0-9]+) of ([0-9]+) functions\).*/\1 \2/p') || true
+            sed -nE 's/.*functions\.*: .*\(([0-9]+) of ([0-9]+) functions?\).*/\1 \2/p') || true
           if [[ -z "$total" ]] || (( hit * 100 < MIN_FUNCTION_COVERAGE * total )); then
             echo "::error::Function coverage of cppc/ is below ${MIN_FUNCTION_COVERAGE}%"
             exit 1
