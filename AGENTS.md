@@ -3,6 +3,8 @@
 ## General Rules
 
 - Follow existing project architecture and conventions.
+- Follow design documents in doc/design if available. Update design documents if implementation and
+  design diverge or new functionality added.
 - Follow [CODE_STYLE.md](CODE_STYLE.md) for all C++ code. Key rules to check before writing any C++:
   - Header guards: `#ifndef`/`#define`/`#endif`, never `#pragma once`.
   - Rule of Five: declaring any of the five special members requires declaring all five.
@@ -14,10 +16,30 @@
 - Update tests and documentation when required by the changes.
 - If requirements are ambiguous, ask before guessing.
 
+## Workflow
+
+For non-trivial changes (new component or interface, change across modules, threading or ownership
+decisions), work in stages and stop for review between them. Small, local fixes can go straight to
+implementation.
+
+1. **Design.** Propose a short design before writing code: components and files, public interfaces
+   (signatures), ownership and threading, blocking vs. asynchronous behavior, error handling, test
+   plan, and open questions with a recommendation. Wait for approval.
+2. **Initial implementation.** Implement the approved design with its tests. Validate with the
+   `tests` preset only, then summarize the result and ask for review.
+3. **Review iterations.** Apply feedback. Keep validating with the `tests` preset only; run a single
+   test binary or a `--gtest_filter` when that is enough.
+4. **Final validation.** When the change is approved, or before committing, run all checks from
+   [CONTRIBUTING.md](CONTRIBUTING.md) once: `format-check`, `tests`, `tests-asan`, `tests-tsan`,
+   `tests-valgrind-memcheck`, `coverage-report`, `clang-tidy`, and `cppcheck`. Report the results
+   per preset. `clang-tidy` and `tests-valgrind-memcheck` take minutes; run them in the background
+   alongside the others.
+
 ## Testing and Validation
 
-- After behavior changes, run the relevant checks defined in [CONTRIBUTING.md](CONTRIBUTING.md),
-  using the CMake presets documented in [README.md](README.md).
+- Use the CMake presets documented in [README.md](README.md).
+- Do not run slow presets (sanitizers, Valgrind, coverage, clang-tidy, cppcheck) on code that is
+  still under review; run them in the final validation stage.
 
 ## Git Operations
 
