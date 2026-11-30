@@ -45,3 +45,4 @@ implementation.
 
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) for commit and pull request conventions.
 - Create commits, push changes, or open pull requests only when explicitly asked.
+- Do not add Co-Authored-By line.
