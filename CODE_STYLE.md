@@ -1847,6 +1847,7 @@ if (a > b &&
 - No parentheses around return values unless needed for clarity.
 - Pointer functions return `nullptr` on failure.
 - Functions that can fail return `std::error_code`; a default-constructed value means success.
+- Do not return `std::expected`.
 - `bool` return types are for predicates (`is_*`, `has_*`) - return `true` / `false` directly, not
   `0` / `1`. Do not use `bool` for general success/failure status.
 - No bare `return;` at the end of `void` functions.
