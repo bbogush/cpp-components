@@ -12,6 +12,9 @@
   - Do not add trailing underscores `_` for data members.
   - Do not prefix fixed-width integer and size types with `std::`: use `uint8_t`, `uint64_t`,
     `size_t`, not `std::uint8_t`, `std::uint64_t`, `std::size_t`.
+  - Functions that can fail return `std::error_code`, including internal helpers; never `bool`
+    true/false for success/failure (`bool` is for predicates only). See
+    [Return Values](CODE_STYLE.md#return-values).
 - Make only changes necessary to fulfill the task. Avoid unrelated refactoring.
 - Update tests and documentation when required by the changes.
 - If requirements are ambiguous, ask before guessing.
