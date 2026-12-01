@@ -1,4 +1,4 @@
-name: Coverage
+name: Unit Tests (Coverage)
 
 on:
   push:
@@ -44,7 +44,7 @@ jobs:
         run: ctest --preset tests-coverage
 
       - name: Generate report
-        run: cmake --build --preset coverage-report
+        run: cmake --build --preset tests-coverage-report
 
       - name: Add coverage summary
         if: always() && hashFiles('build/tests-coverage/coverage-src.info') != ''
@@ -60,8 +60,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-report
-          path: build/tests-coverage/coverage-report
+          name: tests-coverage-report
+          path: build/tests-coverage/tests-coverage-report
           if-no-files-found: ignore
 
       - name: Check line coverage >= ${{ env.MIN_LINE_COVERAGE }}%

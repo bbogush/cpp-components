@@ -187,10 +187,10 @@
       "configurePreset": "tests-coverage"
     },
     {
-      "name": "coverage-report",
+      "name": "tests-coverage-report",
       "inherits": "default-build",
       "configurePreset": "tests-coverage",
-      "targets": ["coverage-report"]
+      "targets": ["tests-coverage-report"]
     },
     {
       "name": "clang-tidy",
