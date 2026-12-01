@@ -907,7 +907,7 @@ class MessageCollector {
 public:
     void add(const char *data, size_t size)
     {
-        const std::lock_guard lock(mutex);
+        const std::lock_guard<std::mutex> lock(mutex);
         messages.emplace_back(data, size);
         changed.notify_all();
     }
@@ -915,7 +915,7 @@ public:
     std::vector<std::string> wait_for(size_t count,
         std::chrono::steady_clock::duration timeout = wait_timeout)
     {
-        std::unique_lock lock(mutex);
+        std::unique_lock<std::mutex> lock(mutex);
         changed.wait_for(lock, timeout, [this, count]() { return messages.size() >= count; });
         return messages;
     }
@@ -1299,7 +1299,7 @@ TEST(ReconnectingSecureWebSocketClientTest, prepares_new_resource_after_unexpect
 
     const auto port = start_secure_echo_server(true, 2,
         [&targets_mutex, &targets, &second_target_recorded](std::string target) {
-            std::lock_guard lock(targets_mutex);
+            std::lock_guard<std::mutex> lock(targets_mutex);
             targets.push_back(std::move(target));
             if (targets.size() == 2) {
                 second_target_recorded.set_value();
@@ -1355,7 +1355,7 @@ TEST(ReconnectingSecureWebSocketClientTest, prepares_new_resource_after_unexpect
     ASSERT_TRUE(wait_ready(second_target_future));
 
     {
-        std::lock_guard lock(targets_mutex);
+        std::lock_guard<std::mutex> lock(targets_mutex);
         ASSERT_EQ(targets.size(), 2u);
         EXPECT_EQ(targets[0], "/key-1");
         EXPECT_EQ(targets[1], "/key-2");
