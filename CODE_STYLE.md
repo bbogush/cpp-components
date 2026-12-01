@@ -1026,13 +1026,14 @@ const auto [iter, inserted] = map.insert({key, value});
 
 ### Class Template Argument Deduction
 
-- Prefer explicit types over class template argument deduction.
+- Do not use class template argument deduction. Spell out the template arguments. The deduced type
+  is not visible at the declaration and can differ from the intended one.
 
 ```cpp
 // OK
 std::vector<std::string> names = { "a", "b" };
 
-// Wrong
+// Wrong - deduces std::vector<const char *>
 std::vector names = { "a", "b" };
 ```
 
