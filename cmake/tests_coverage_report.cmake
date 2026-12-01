@@ -2,7 +2,7 @@ find_program(LCOV_EXECUTABLE lcov)
 find_program(GENHTML_EXECUTABLE genhtml)
 
 if(NOT LCOV_EXECUTABLE OR NOT GENHTML_EXECUTABLE)
-  message(FATAL_ERROR "lcov and genhtml are required for coverage-report")
+  message(FATAL_ERROR "lcov and genhtml are required for tests-coverage-report")
 endif()
 
 if(NOT COVERAGE_BINARY_DIR)
@@ -15,7 +15,7 @@ endif()
 
 set(_coverage_info "${COVERAGE_BINARY_DIR}/coverage.info")
 set(_coverage_src_info "${COVERAGE_BINARY_DIR}/coverage-src.info")
-set(_coverage_report_dir "${COVERAGE_BINARY_DIR}/coverage-report")
+set(_coverage_report_dir "${COVERAGE_BINARY_DIR}/tests-coverage-report")
 
 # GCC 15 gcov records a function end line that lcov 2.0 rejects as "inconsistent". The category must
 # be listed twice: once to ignore the warning and once to ignore the error.

@@ -93,10 +93,11 @@ endif()
 
 if(ENABLE_COVERAGE AND BUILD_TESTING)
   add_custom_target(
-    coverage-report
+    tests-coverage-report
     COMMAND
       "${CMAKE_COMMAND}" -DCOVERAGE_BINARY_DIR=${CMAKE_BINARY_DIR}
-      -DCOVERAGE_SOURCE_DIR=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/coverage_report.cmake
+      -DCOVERAGE_SOURCE_DIR=${CMAKE_SOURCE_DIR} -P
+      ${CMAKE_SOURCE_DIR}/cmake/tests_coverage_report.cmake
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     COMMENT "Generating cppc/ coverage report (lcov CLI + HTML)"
     USES_TERMINAL VERBATIM)

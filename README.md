@@ -9,7 +9,7 @@ prettier, shfmt)
 [![Unit Tests (ASan)](../../actions/workflows/unit-tests-asan.yml/badge.svg)](../../actions/workflows/unit-tests-asan.yml)
 [![Unit Tests (TSan)](../../actions/workflows/unit-tests-tsan.yml/badge.svg)](../../actions/workflows/unit-tests-tsan.yml)
 [![Unit Tests (Valgrind Memcheck)](../../actions/workflows/unit-tests-valgrind-memcheck.yml/badge.svg)](../../actions/workflows/unit-tests-valgrind-memcheck.yml)
-[![Coverage](../../actions/workflows/coverage.yml/badge.svg)](../../actions/workflows/coverage.yml)
+[![Unit Tests (Coverage)](../../actions/workflows/unit-tests-coverage.yml/badge.svg)](../../actions/workflows/unit-tests-coverage.yml)
 [![Static Analysis](../../actions/workflows/static-analysis.yml/badge.svg)](../../actions/workflows/static-analysis.yml)
 [![Format](../../actions/workflows/format.yml/badge.svg)](../../actions/workflows/format.yml)
 [![Benchmarks](../../actions/workflows/benchmarks.yml/badge.svg)](../../actions/workflows/benchmarks.yml)
@@ -206,7 +206,7 @@ The `tests-coverage` preset builds the `cppc/` targets with GCC coverage instrum
 (`--coverage`) and enables the unit tests. Coverage is scoped to `cppc/` - the report filters out
 test sources and Google Test headers.
 
-Configure, build, and run the tests to produce coverage data, then build the `coverage-report`
+Configure, build, and run the tests to produce coverage data, then build the `tests-coverage-report`
 preset. That step prints coverage summaries with `lcov` and generates an HTML report with `genhtml`
 (included in the Docker image):
 
@@ -214,10 +214,10 @@ preset. That step prints coverage summaries with `lcov` and generates an HTML re
 cmake --preset tests-coverage
 cmake --build --preset tests-coverage
 ctest --preset tests-coverage
-cmake --build --preset coverage-report
+cmake --build --preset tests-coverage-report
 ```
 
-The last step writes an HTML report to `build/tests-coverage/coverage-report/index.html`.
+The last step writes an HTML report to `build/tests-coverage/tests-coverage-report/index.html`.
 
 ## Clang-Tidy
 

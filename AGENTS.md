@@ -31,9 +31,9 @@ implementation.
    test binary or a `--gtest_filter` when that is enough.
 4. **Final validation.** When the change is approved, or before committing, run all checks from
    [CONTRIBUTING.md](CONTRIBUTING.md) once: `format-check`, `tests`, `tests-asan`, `tests-tsan`,
-   `tests-valgrind-memcheck`, `coverage-report`, `clang-tidy`, and `cppcheck`. Report the results
-   per preset. `clang-tidy` and `tests-valgrind-memcheck` take minutes; run them in the background
-   alongside the others.
+   `tests-valgrind-memcheck`, `tests-coverage-report`, `clang-tidy`, and `cppcheck`. Report the
+   results per preset. `clang-tidy` and `tests-valgrind-memcheck` take minutes; run them in the
+   background alongside the others.
 
 ## Testing and Validation
 
