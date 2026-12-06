@@ -15,6 +15,8 @@
   - Functions that can fail return `std::error_code`, including internal helpers; never `bool`
     true/false for success/failure (`bool` is for predicates only). See
     [Return Values](CODE_STYLE.md#return-values).
+- In comments and documentation, write short separate sentences. Do not join clauses with
+  semicolons.
 - Make only changes necessary to fulfill the task. Avoid unrelated refactoring.
 - Update tests and documentation when required by the changes.
 - If requirements are ambiguous, ask before guessing.
