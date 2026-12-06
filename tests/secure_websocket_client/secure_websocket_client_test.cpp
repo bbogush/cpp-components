@@ -44,6 +44,58 @@ bool wait_ready(const std::shared_future<T> &future)
 
 constexpr std::string_view echo_repeat_prefix = "repeat:";
 
+// Runs a test server on its own thread. join() waits until the thread has exited. OpenSSL frees
+// its per-thread state only then, so a test that ends before that gets the state reported as a
+// leak by LeakSanitizer. A server still waiting for a connection is detached when destroyed.
+class TestServer {
+public:
+    TestServer(uint16_t port, std::function<void()> body) : port(port)
+    {
+        std::promise<void> finished_promise;
+        finished = finished_promise.get_future();
+        thread = std::thread(
+            [body = std::move(body), finished_promise = std::move(finished_promise)]() mutable {
+                body();
+                // Release the sockets and the SSL context before reporting that the server
+                // finished.
+                body = nullptr;
+                finished_promise.set_value();
+            });
+    }
+
+    ~TestServer()
+    {
+        if (thread.joinable()) {
+            thread.detach();
+        }
+    }
+
+    TestServer(const TestServer &) = delete;
+    TestServer &operator=(const TestServer &) = delete;
+    TestServer(TestServer &&) = default;
+    TestServer &operator=(TestServer &&) = delete;
+
+    std::string get_port_string() const
+    {
+        return std::to_string(port);
+    }
+
+    // Returns timed_out if the server is still running after wait_timeout.
+    std::error_code join()
+    {
+        if (finished.wait_for(wait_timeout) != std::future_status::ready) {
+            return std::make_error_code(std::errc::timed_out);
+        }
+        thread.join();
+        return {};
+    }
+
+private:
+    uint16_t port = 0;
+    std::future<void> finished;
+    std::thread thread;
+};
+
 // OpenSSL finishes its global setup on the first SSL context. Do that on the calling thread,
 // before the server thread starts, so the setup happens-before later SSL use on both threads.
 std::shared_ptr<boost::asio::ssl::context> make_server_ssl_context()
@@ -118,7 +170,7 @@ void run_secure_echo_session(boost::asio::ip::tcp::socket socket,
     }
 }
 
-uint16_t start_secure_echo_server(bool close_after_first_message = false, int accept_count = 1,
+TestServer start_secure_echo_server(bool close_after_first_message = false, int accept_count = 1,
     std::function<void(std::string)> on_target = nullptr)
 {
     namespace net = boost::asio;
@@ -129,24 +181,23 @@ uint16_t start_secure_echo_server(bool close_after_first_message = false, int ac
     const auto port = acceptor->local_endpoint().port();
     auto ssl_context = make_server_ssl_context();
 
-    std::thread([ioc, acceptor, ssl_context, close_after_first_message, accept_count,
-                    on_target = std::move(on_target)]() {
-        for (int i = 0; i < accept_count; ++i) {
-            tcp::socket socket(*ioc);
-            boost::system::error_code ec;
-            acceptor->accept(socket, ec);
-            if (ec) {
-                return;
+    return TestServer(port,
+        [ioc, acceptor, ssl_context, close_after_first_message, accept_count,
+            on_target = std::move(on_target)]() {
+            for (int i = 0; i < accept_count; ++i) {
+                tcp::socket socket(*ioc);
+                boost::system::error_code ec;
+                acceptor->accept(socket, ec);
+                if (ec) {
+                    return;
+                }
+                run_secure_echo_session(std::move(socket), *ssl_context, close_after_first_message,
+                    on_target);
             }
-            run_secure_echo_session(std::move(socket), *ssl_context, close_after_first_message,
-                on_target);
-        }
-    }).detach();
-
-    return port;
+        });
 }
 
-void start_secure_echo_server_on_port(uint16_t port)
+TestServer start_secure_echo_server_on_port(uint16_t port)
 {
     namespace net = boost::asio;
     using tcp = net::ip::tcp;
@@ -155,7 +206,7 @@ void start_secure_echo_server_on_port(uint16_t port)
     auto acceptor = std::make_shared<tcp::acceptor>(*ioc, tcp::endpoint(tcp::v4(), port));
     auto ssl_context = make_server_ssl_context();
 
-    std::thread([ioc, acceptor, ssl_context]() {
+    return TestServer(port, [ioc, acceptor, ssl_context]() {
         tcp::socket socket(*ioc);
         boost::system::error_code ec;
         acceptor->accept(socket, ec);
@@ -163,7 +214,7 @@ void start_secure_echo_server_on_port(uint16_t port)
             return;
         }
         run_secure_echo_session(std::move(socket), *ssl_context, false);
-    }).detach();
+    });
 }
 
 uint16_t closed_port()
@@ -176,7 +227,7 @@ uint16_t closed_port()
     return port;
 }
 
-uint16_t start_plain_tcp_close_server()
+TestServer start_plain_tcp_close_server()
 {
     namespace net = boost::asio;
     using tcp = net::ip::tcp;
@@ -185,7 +236,7 @@ uint16_t start_plain_tcp_close_server()
     auto acceptor = std::make_shared<tcp::acceptor>(*ioc, tcp::endpoint(tcp::v4(), 0));
     const auto port = acceptor->local_endpoint().port();
 
-    std::thread([ioc, acceptor]() {
+    return TestServer(port, [ioc, acceptor]() {
         tcp::socket socket(*ioc);
         boost::system::error_code ec;
         acceptor->accept(socket, ec);
@@ -195,12 +246,10 @@ uint16_t start_plain_tcp_close_server()
 
         // Accept TCP but never speak TLS so the client SSL handshake fails.
         socket.close(ec);
-    }).detach();
-
-    return port;
+    });
 }
 
-uint16_t start_secure_websocket_path_server(std::string allowed_resource)
+TestServer start_secure_websocket_path_server(std::string allowed_resource)
 {
     namespace beast = boost::beast;
     namespace http = beast::http;
@@ -215,103 +264,48 @@ uint16_t start_secure_websocket_path_server(std::string allowed_resource)
     const auto port = acceptor->local_endpoint().port();
     auto ssl_context = make_server_ssl_context();
 
-    std::thread([ioc, acceptor, ssl_context, allowed_resource = std::move(allowed_resource)]() {
-        tcp::socket socket(*ioc);
-        boost::system::error_code ec;
-        acceptor->accept(socket, ec);
-        if (ec) {
-            return;
-        }
+    return TestServer(port,
+        [ioc, acceptor, ssl_context, allowed_resource = std::move(allowed_resource)]() {
+            tcp::socket socket(*ioc);
+            boost::system::error_code ec;
+            acceptor->accept(socket, ec);
+            if (ec) {
+                return;
+            }
 
-        ssl_stream stream(beast::tcp_stream(std::move(socket)), *ssl_context);
-        stream.handshake(ssl::stream_base::server, ec);
-        if (ec) {
-            return;
-        }
+            ssl_stream stream(beast::tcp_stream(std::move(socket)), *ssl_context);
+            stream.handshake(ssl::stream_base::server, ec);
+            if (ec) {
+                return;
+            }
 
-        beast::flat_buffer buffer;
-        http::request<http::string_body> request;
-        http::read(stream, buffer, request, ec);
-        if (ec) {
-            return;
-        }
-
-        if (request.target() != allowed_resource) {
-            http::response<http::string_body> response { http::status::not_found,
-                request.version() };
-            response.set(http::field::server, "test");
-            response.set(http::field::connection, "close");
-            response.keep_alive(false);
-            response.body() = "Not Found";
-            response.prepare_payload();
-            http::write(stream, response, ec);
-            beast::error_code shutdown_ec;
-            stream.shutdown(shutdown_ec);
-            return;
-        }
-
-        websocket::stream<ssl_stream> ws(std::move(stream));
-        ws.accept(request, ec);
-    }).detach();
-
-    return port;
-}
-
-uint16_t start_secure_ping_pong_server(std::string expected_ping)
-{
-    namespace beast = boost::beast;
-    namespace websocket = beast::websocket;
-    namespace net = boost::asio;
-    namespace ssl = net::ssl;
-    using tcp = net::ip::tcp;
-    using websocket_stream = websocket::stream<ssl::stream<beast::tcp_stream>>;
-
-    auto ioc = std::make_shared<net::io_context>();
-    auto acceptor = std::make_shared<tcp::acceptor>(*ioc, tcp::endpoint(tcp::v4(), 0));
-    const auto port = acceptor->local_endpoint().port();
-    auto ssl_context = make_server_ssl_context();
-
-    std::thread([ioc, acceptor, ssl_context, expected_ping = std::move(expected_ping)]() {
-        tcp::socket socket(*ioc);
-        boost::system::error_code ec;
-        acceptor->accept(socket, ec);
-        if (ec) {
-            return;
-        }
-
-        websocket_stream ws(ssl::stream<beast::tcp_stream>(std::move(socket), *ssl_context));
-        ws.next_layer().handshake(ssl::stream_base::server, ec);
-        if (ec) {
-            return;
-        }
-
-        ws.accept(ec);
-        if (ec) {
-            return;
-        }
-
-        for (;;) {
             beast::flat_buffer buffer;
-            ws.read(buffer, ec);
+            http::request<http::string_body> request;
+            http::read(stream, buffer, request, ec);
             if (ec) {
-                break;
+                return;
             }
 
-            const auto data = buffer.cdata();
-            const auto message = std::string(static_cast<const char *>(data.data()), data.size());
-            if (message == expected_ping) {
-                ws.write(net::buffer(std::string("pong")), ec);
+            if (request.target() != allowed_resource) {
+                http::response<http::string_body> response { http::status::not_found,
+                    request.version() };
+                response.set(http::field::server, "test");
+                response.set(http::field::connection, "close");
+                response.keep_alive(false);
+                response.body() = "Not Found";
+                response.prepare_payload();
+                http::write(stream, response, ec);
+                beast::error_code shutdown_ec;
+                stream.shutdown(shutdown_ec);
+                return;
             }
-            if (ec) {
-                break;
-            }
-        }
-    }).detach();
 
-    return port;
+            websocket::stream<ssl_stream> ws(std::move(stream));
+            ws.accept(request, ec);
+        });
 }
 
-uint16_t start_secure_protocol_ping_server(std::shared_ptr<std::promise<void>> ping_received)
+TestServer start_secure_ping_pong_server(std::string expected_ping)
 {
     namespace beast = boost::beast;
     namespace websocket = beast::websocket;
@@ -325,53 +319,106 @@ uint16_t start_secure_protocol_ping_server(std::shared_ptr<std::promise<void>> p
     const auto port = acceptor->local_endpoint().port();
     auto ssl_context = make_server_ssl_context();
 
-    std::thread([ioc, acceptor, ssl_context, ping_received = std::move(ping_received)]() {
-        tcp::socket socket(*ioc);
-        boost::system::error_code ec;
-        acceptor->accept(socket, ec);
-        if (ec) {
-            return;
-        }
+    return TestServer(port,
+        [ioc, acceptor, ssl_context, expected_ping = std::move(expected_ping)]() {
+            tcp::socket socket(*ioc);
+            boost::system::error_code ec;
+            acceptor->accept(socket, ec);
+            if (ec) {
+                return;
+            }
 
-        websocket_stream ws(ssl::stream<beast::tcp_stream>(std::move(socket), *ssl_context));
-        ws.next_layer().handshake(ssl::stream_base::server, ec);
-        if (ec) {
-            return;
-        }
+            websocket_stream ws(ssl::stream<beast::tcp_stream>(std::move(socket), *ssl_context));
+            ws.next_layer().handshake(ssl::stream_base::server, ec);
+            if (ec) {
+                return;
+            }
 
-        ws.accept(ec);
-        if (ec) {
-            return;
-        }
+            ws.accept(ec);
+            if (ec) {
+                return;
+            }
 
-        auto signaled = std::make_shared<std::atomic<bool>>(false);
-        ws.control_callback(
-            [ping_received, signaled](websocket::frame_type kind, beast::string_view) {
-                if (kind == websocket::frame_type::ping &&
-                    !signaled->exchange(true, std::memory_order_acq_rel)) {
-                    ping_received->set_value();
+            for (;;) {
+                beast::flat_buffer buffer;
+                ws.read(buffer, ec);
+                if (ec) {
+                    break;
                 }
-            });
 
-        for (;;) {
-            beast::flat_buffer buffer;
-            ws.read(buffer, ec);
-            if (ec) {
-                break;
+                const auto data = buffer.cdata();
+                const auto message = std::string(static_cast<const char *>(data.data()),
+                    data.size());
+                if (message == expected_ping) {
+                    ws.write(net::buffer(std::string("pong")), ec);
+                }
+                if (ec) {
+                    break;
+                }
             }
-            buffer.consume(buffer.size());
-        }
-    }).detach();
+        });
+}
 
-    return port;
+TestServer start_secure_protocol_ping_server(std::shared_ptr<std::promise<void>> ping_received)
+{
+    namespace beast = boost::beast;
+    namespace websocket = beast::websocket;
+    namespace net = boost::asio;
+    namespace ssl = net::ssl;
+    using tcp = net::ip::tcp;
+    using websocket_stream = websocket::stream<ssl::stream<beast::tcp_stream>>;
+
+    auto ioc = std::make_shared<net::io_context>();
+    auto acceptor = std::make_shared<tcp::acceptor>(*ioc, tcp::endpoint(tcp::v4(), 0));
+    const auto port = acceptor->local_endpoint().port();
+    auto ssl_context = make_server_ssl_context();
+
+    return TestServer(port,
+        [ioc, acceptor, ssl_context, ping_received = std::move(ping_received)]() {
+            tcp::socket socket(*ioc);
+            boost::system::error_code ec;
+            acceptor->accept(socket, ec);
+            if (ec) {
+                return;
+            }
+
+            websocket_stream ws(ssl::stream<beast::tcp_stream>(std::move(socket), *ssl_context));
+            ws.next_layer().handshake(ssl::stream_base::server, ec);
+            if (ec) {
+                return;
+            }
+
+            ws.accept(ec);
+            if (ec) {
+                return;
+            }
+
+            auto signaled = std::make_shared<std::atomic<bool>>(false);
+            ws.control_callback(
+                [ping_received, signaled](websocket::frame_type kind, beast::string_view) {
+                    if (kind == websocket::frame_type::ping &&
+                        !signaled->exchange(true, std::memory_order_acq_rel)) {
+                        ping_received->set_value();
+                    }
+                });
+
+            for (;;) {
+                beast::flat_buffer buffer;
+                ws.read(buffer, ec);
+                if (ec) {
+                    break;
+                }
+                buffer.consume(buffer.size());
+            }
+        });
 }
 
 } // namespace
 
 TEST(SecureWebSocketClientTest, connect_write_and_receive)
 {
-    const auto port = start_secure_echo_server();
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server();
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -418,12 +465,13 @@ TEST(SecureWebSocketClientTest, connect_write_and_receive)
     ASSERT_TRUE(wait_ready(closed_future));
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, destroy_while_connected_cleans_up)
 {
-    const auto port = start_secure_echo_server();
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server();
+    const auto port_string = server.get_port_string();
 
     auto executor = std::make_unique<cppc::executor::Executor>();
     ASSERT_FALSE(executor->start());
@@ -448,12 +496,13 @@ TEST(SecureWebSocketClientTest, destroy_while_connected_cleans_up)
     client.reset();
     executor.reset();
     EXPECT_TRUE(weak_client.expired());
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, disconnect_handler_called_on_read_error)
 {
-    const auto port = start_secure_echo_server(true);
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server(true);
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -488,6 +537,7 @@ TEST(SecureWebSocketClientTest, disconnect_handler_called_on_read_error)
     EXPECT_TRUE(disconnected_future.get());
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, close_during_connect_completes_without_connect_handler)
@@ -553,8 +603,8 @@ TEST(SecureWebSocketClientTest, connect_reports_connection_refused)
 
 TEST(SecureWebSocketClientTest, connect_reports_tls_handshake_failure)
 {
-    const auto port = start_plain_tcp_close_server();
-    const auto port_string = std::to_string(port);
+    auto server = start_plain_tcp_close_server();
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -570,12 +620,13 @@ TEST(SecureWebSocketClientTest, connect_reports_tls_handshake_failure)
     EXPECT_TRUE(connect_result_future.get());
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, connect_reports_websocket_handshake_failure)
 {
-    const auto port = start_secure_websocket_path_server("/ws");
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_websocket_path_server("/ws");
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -591,6 +642,7 @@ TEST(SecureWebSocketClientTest, connect_reports_websocket_handshake_failure)
     EXPECT_TRUE(connect_result_future.get());
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, write_before_connect_reports_not_connected)
@@ -611,8 +663,8 @@ TEST(SecureWebSocketClientTest, write_before_connect_reports_not_connected)
 
 TEST(SecureWebSocketClientTest, double_connect_reports_already_connected)
 {
-    const auto port = start_secure_echo_server();
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server();
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -649,12 +701,13 @@ TEST(SecureWebSocketClientTest, double_connect_reports_already_connected)
 
     ASSERT_TRUE(wait_ready(closed_future));
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, reconnect_after_close_reuses_client)
 {
-    const auto port = start_secure_echo_server(false, 2);
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server(false, 2);
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -705,13 +758,14 @@ TEST(SecureWebSocketClientTest, reconnect_after_close_reuses_client)
     }
 
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, ping_interval_sends_ping_and_receives_pong)
 {
     constexpr auto ping_message = "custom-ping";
-    const auto port = start_secure_ping_pong_server(ping_message);
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_ping_pong_server(ping_message);
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -751,14 +805,15 @@ TEST(SecureWebSocketClientTest, ping_interval_sends_ping_and_receives_pong)
     ASSERT_TRUE(wait_ready(closed_future));
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, ping_interval_sends_protocol_ping_without_generator)
 {
     auto ping_received = std::make_shared<std::promise<void>>();
     const auto ping_received_future = ping_received->get_future().share();
-    const auto port = start_secure_protocol_ping_server(ping_received);
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_protocol_ping_server(ping_received);
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -789,12 +844,13 @@ TEST(SecureWebSocketClientTest, ping_interval_sends_protocol_ping_without_genera
     ASSERT_TRUE(wait_ready(closed_future));
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, read_timeout_disconnects_when_idle)
 {
-    const auto port = start_secure_echo_server();
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server();
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -822,12 +878,13 @@ TEST(SecureWebSocketClientTest, read_timeout_disconnects_when_idle)
     EXPECT_EQ(disconnected_future.get(), std::make_error_code(std::errc::timed_out));
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, read_timeout_does_not_disconnect_while_messages_arrive)
 {
-    const auto port = start_secure_echo_server();
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server();
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -870,26 +927,34 @@ TEST(SecureWebSocketClientTest, read_timeout_does_not_disconnect_while_messages_
     ASSERT_EQ(disconnected_future.wait_for(std::chrono::seconds { 3 }), std::future_status::ready);
     EXPECT_EQ(disconnected_future.get(), std::make_error_code(std::errc::timed_out));
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 namespace {
 
 using cppc::secure_websocket_client::SecureWebSocketClient;
 
-std::shared_ptr<SecureWebSocketClient> connect_to_echo_server(cppc::executor::Executor &executor)
+struct EchoConnection {
+    TestServer server;
+    std::shared_ptr<SecureWebSocketClient> client;
+};
+
+// The client is null if it failed to connect.
+EchoConnection connect_to_echo_server(cppc::executor::Executor &executor)
 {
-    const auto port_string = std::to_string(start_secure_echo_server());
-    auto client = SecureWebSocketClient::create(executor);
+    EchoConnection connection { start_secure_echo_server(),
+        SecureWebSocketClient::create(executor) };
+    auto &client = connection.client;
     client->set_ca_certificate(TEST_CERT_DIR "/test-cert.pem");
 
     std::promise<std::error_code> connected;
     const auto connected_future = connected.get_future().share();
-    client->connect("localhost", port_string, "/",
+    client->connect("localhost", connection.server.get_port_string(), "/",
         [&connected](const std::error_code &ec) { connected.set_value(ec); });
     if (!wait_ready(connected_future) || connected_future.get()) {
-        return nullptr;
+        client = nullptr;
     }
-    return client;
+    return connection;
 }
 
 // Runs callback on the executor thread and returns its result.
@@ -937,7 +1002,7 @@ TEST(SecureWebSocketClientTest, write_now_sends_message_from_executor_thread)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     MessageCollector collector;
@@ -951,13 +1016,14 @@ TEST(SecureWebSocketClientTest, write_now_sends_message_from_executor_thread)
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, write_now_rejects_call_from_another_thread)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     EXPECT_EQ(client->write_now(as_span("hello")),
@@ -965,6 +1031,7 @@ TEST(SecureWebSocketClientTest, write_now_rejects_call_from_another_thread)
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, write_now_rejects_when_not_connected)
@@ -983,7 +1050,7 @@ TEST(SecureWebSocketClientTest, write_now_rejects_message_larger_than_slot)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     MessageCollector collector;
@@ -1003,13 +1070,14 @@ TEST(SecureWebSocketClientTest, write_now_rejects_message_larger_than_slot)
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, write_now_rejects_when_all_slots_are_in_use)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     MessageCollector collector;
@@ -1048,13 +1116,14 @@ TEST(SecureWebSocketClientTest, write_now_rejects_when_all_slots_are_in_use)
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, write_reports_message_larger_than_slot_to_handler)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     std::promise<std::error_code> written;
@@ -1068,13 +1137,14 @@ TEST(SecureWebSocketClientTest, write_reports_message_larger_than_slot_to_handle
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, write_now_and_write_are_sent_in_queue_order)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     MessageCollector collector;
@@ -1093,12 +1163,13 @@ TEST(SecureWebSocketClientTest, write_now_and_write_are_sent_in_queue_order)
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(ReconnectingSecureWebSocketClientTest, reconnects_after_unexpected_disconnect)
 {
-    const auto port = start_secure_echo_server(true, 2);
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server(true, 2);
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -1160,14 +1231,15 @@ TEST(ReconnectingSecureWebSocketClientTest, reconnects_after_unexpected_disconne
     ASSERT_TRUE(wait_ready(closed_future));
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, connect_after_connection_refused_reuses_client)
 {
     const auto refused_port = closed_port();
-    const auto good_port = start_secure_echo_server();
+    auto server = start_secure_echo_server();
     const auto refused_port_string = std::to_string(refused_port);
-    const auto good_port_string = std::to_string(good_port);
+    const auto good_port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -1205,6 +1277,7 @@ TEST(SecureWebSocketClientTest, connect_after_connection_refused_reuses_client)
     });
     ASSERT_TRUE(wait_ready(closed_future));
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(ReconnectingSecureWebSocketClientTest, reconnects_after_initial_connect_failure)
@@ -1230,7 +1303,7 @@ TEST(ReconnectingSecureWebSocketClientTest, reconnects_after_initial_connect_fai
         });
 
     std::this_thread::sleep_for(std::chrono::milliseconds { 150 });
-    start_secure_echo_server_on_port(port);
+    auto server = start_secure_echo_server_on_port(port);
 
     ASSERT_TRUE(wait_ready(connected_future));
     EXPECT_TRUE(client->is_connected());
@@ -1246,6 +1319,7 @@ TEST(ReconnectingSecureWebSocketClientTest, reconnects_after_initial_connect_fai
     ASSERT_TRUE(wait_ready(closed_future));
     EXPECT_FALSE(client->is_connected());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(ReconnectingSecureWebSocketClientTest, close_stops_reconnect_attempts)
@@ -1297,7 +1371,7 @@ TEST(ReconnectingSecureWebSocketClientTest, prepares_new_resource_after_unexpect
     std::promise<void> second_target_recorded;
     auto second_target_future = second_target_recorded.get_future().share();
 
-    const auto port = start_secure_echo_server(true, 2,
+    auto server = start_secure_echo_server(true, 2,
         [&targets_mutex, &targets, &second_target_recorded](std::string target) {
             std::lock_guard<std::mutex> lock(targets_mutex);
             targets.push_back(std::move(target));
@@ -1305,7 +1379,7 @@ TEST(ReconnectingSecureWebSocketClientTest, prepares_new_resource_after_unexpect
                 second_target_recorded.set_value();
             }
         });
-    const auto port_string = std::to_string(port);
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -1372,12 +1446,13 @@ TEST(ReconnectingSecureWebSocketClientTest, prepares_new_resource_after_unexpect
 
     ASSERT_TRUE(wait_ready(closed_future));
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(ReconnectingSecureWebSocketClientTest, ignores_late_connection_ready_after_close)
 {
-    const auto port = start_secure_echo_server();
-    const auto port_string = std::to_string(port);
+    auto server = start_secure_echo_server();
+    const auto port_string = server.get_port_string();
 
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
@@ -1429,7 +1504,7 @@ TEST(SecureWebSocketClientTest, largest_message_is_followed_by_read_padding)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     std::promise<std::string> received;
@@ -1452,13 +1527,14 @@ TEST(SecureWebSocketClientTest, largest_message_is_followed_by_read_padding)
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, first_message_read_padding_is_zeroed)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     std::promise<std::string> padding;
@@ -1474,13 +1550,14 @@ TEST(SecureWebSocketClientTest, first_message_read_padding_is_zeroed)
 
     client->close();
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
 
 TEST(SecureWebSocketClientTest, message_larger_than_read_buffer_disconnects)
 {
     cppc::executor::Executor executor {};
     ASSERT_FALSE(executor.start());
-    auto client = connect_to_echo_server(executor);
+    auto [server, client] = connect_to_echo_server(executor);
     ASSERT_TRUE(client);
 
     std::atomic<bool> received { false };
@@ -1501,4 +1578,5 @@ TEST(SecureWebSocketClientTest, message_larger_than_read_buffer_disconnects)
     EXPECT_TRUE(disconnected_future.get());
     EXPECT_FALSE(received.load());
     executor.stop();
+    EXPECT_FALSE(server.join());
 }
