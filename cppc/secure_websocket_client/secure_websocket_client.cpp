@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <utility>
 
 namespace cppc::secure_websocket_client {
@@ -52,6 +53,11 @@ SecureWebSocketClient::SecureWebSocketClient(executor::Executor &executor) :
     if (ec) {
         CPPC_LOG_ERROR("SecureWebSocketClient: failed to set verify mode: {}", ec.message());
     }
+
+    // Parsers such as simdjson read the padding after a message. Zeroing the storage once keeps
+    // those bytes initialised even before a longer message has been written there.
+    const auto storage = read_buffer.prepare(read_buffer.max_size());
+    std::memset(storage.data(), 0, storage.size());
 }
 
 SecureWebSocketClient::~SecureWebSocketClient()

@@ -1454,6 +1454,28 @@ TEST(SecureWebSocketClientTest, largest_message_is_followed_by_read_padding)
     executor.stop();
 }
 
+TEST(SecureWebSocketClientTest, first_message_read_padding_is_zeroed)
+{
+    cppc::executor::Executor executor {};
+    ASSERT_FALSE(executor.start());
+    auto client = connect_to_echo_server(executor);
+    ASSERT_TRUE(client);
+
+    std::promise<std::string> padding;
+    auto padding_future = padding.get_future();
+    client->set_message_handler([&padding](const char *data, size_t size) {
+        padding.set_value(std::string(data + size, SecureWebSocketClient::get_read_padding()));
+    });
+
+    client->write("short", nullptr);
+
+    ASSERT_EQ(padding_future.wait_for(wait_timeout), std::future_status::ready);
+    EXPECT_EQ(padding_future.get(), std::string(SecureWebSocketClient::get_read_padding(), '\0'));
+
+    client->close();
+    executor.stop();
+}
+
 TEST(SecureWebSocketClientTest, message_larger_than_read_buffer_disconnects)
 {
     cppc::executor::Executor executor {};
