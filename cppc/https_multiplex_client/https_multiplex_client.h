@@ -24,7 +24,7 @@
 
 namespace cppc::https_multiplex_client {
 
-enum class HttpMethod {
+enum class HttpMethod : uint8_t {
     get,
     head,
     post,

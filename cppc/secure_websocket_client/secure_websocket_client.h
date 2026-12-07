@@ -101,14 +101,14 @@ protected:
     std::string resource;
 
 private:
-    enum class ConnectionState {
+    enum class ConnectionState : uint8_t {
         disconnected,
         connecting,
         connected,
         closing,
     };
 
-    enum class WriteType {
+    enum class WriteType : uint8_t {
         message,
         ping,
     };

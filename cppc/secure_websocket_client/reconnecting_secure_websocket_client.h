@@ -44,7 +44,7 @@ protected:
     void on_unexpected_disconnect(const std::error_code &ec) override;
 
 private:
-    enum class State {
+    enum class State : uint8_t {
         idle,
         connecting,
         connected,

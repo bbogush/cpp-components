@@ -25,7 +25,7 @@
 
 namespace cppc::https_client_async {
 
-enum class HttpMethod {
+enum class HttpMethod : uint8_t {
     get,
     head,
     post,
@@ -75,7 +75,7 @@ private:
     using Tcp = boost::asio::ip::tcp;
     using SslStream = boost::asio::ssl::stream<boost::beast::tcp_stream>;
 
-    enum class RequestState {
+    enum class RequestState : uint8_t {
         idle,
         in_progress,
         cancelling,
