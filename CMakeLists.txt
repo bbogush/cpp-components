@@ -34,10 +34,14 @@ endif()
 if(ENABLE_VALGRIND)
   # gtest_discover_tests prefixes CMAKE_CROSSCOMPILING_EMULATOR onto each test command, including
   # discovery. Valgrind writes diagnostics to stderr, so gtest's stdout list stays parseable.
+  # Valgrind runs one thread at a time. Its default scheduler can keep handing the CPU to a thread
+  # that spins without a system call, so a thread it waits for never runs. --fair-sched=yes takes
+  # turns between threads.
   find_program(VALGRIND_EXECUTABLE valgrind REQUIRED)
   set(CMAKE_CROSSCOMPILING_EMULATOR
       "${VALGRIND_EXECUTABLE}"
       "--tool=memcheck"
+      "--fair-sched=yes"
       "--leak-check=full"
       "--show-leak-kinds=definite,indirect"
       "--errors-for-leak-kinds=definite,indirect"
