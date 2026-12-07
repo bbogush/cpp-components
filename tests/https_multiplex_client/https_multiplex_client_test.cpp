@@ -16,6 +16,7 @@
 
 #include <openssl/crypto.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -300,14 +301,8 @@ TEST(HttpsMultiplexClientTest, post_sends_body_and_headers)
     EXPECT_FALSE(ec);
     EXPECT_EQ(response.status_code, 201u);
     EXPECT_EQ(response.body, "payload");
-    bool found = false;
-    for (const auto &header : response.headers) {
-        if (header.name == "X-Reply" && header.value == "yes") {
-            found = true;
-            break;
-        }
-    }
-    EXPECT_TRUE(found);
+    EXPECT_TRUE(std::ranges::any_of(response.headers,
+        [](const auto &header) { return header.name == "X-Reply" && header.value == "yes"; }));
     executor.stop();
 }
 

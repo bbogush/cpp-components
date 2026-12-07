@@ -14,6 +14,7 @@
 #include <boost/beast/http.hpp>
 #include <boost/beast/ssl.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <future>
@@ -244,15 +245,9 @@ TEST(HttpsClientAsyncTest, response_headers_are_returned)
         });
 
     ASSERT_TRUE(wait_ready(result_future));
-    const auto response = result_future.get();
-    bool found = false;
-    for (const auto &header : response.headers) {
-        if (header.name == "X-Reply" && header.value == "yes") {
-            found = true;
-            break;
-        }
-    }
-    EXPECT_TRUE(found);
+    const auto &response = result_future.get();
+    EXPECT_TRUE(std::ranges::any_of(response.headers,
+        [](const auto &header) { return header.name == "X-Reply" && header.value == "yes"; }));
     executor.stop();
 }
 

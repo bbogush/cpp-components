@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -191,9 +192,11 @@ TEST(FixedRingBufferTest, push_back_moves_value)
 {
     FixedRingBuffer<std::string, 4> ring;
     std::string value(64, 'x'); // long enough to defeat small-string optimization
-    const char *data = value.data();
+    // The buffer address is kept as an integer. A pointer into a moved-from string must not be
+    // used, and as const char * gtest would read it as a string on failure.
+    const auto data = reinterpret_cast<uintptr_t>(value.data());
     ring.push_back(std::move(value));
 
     EXPECT_EQ(ring.get_size(), 1U);
-    EXPECT_EQ(ring.get_front().data(), data);
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(ring.get_front().data()), data);
 }

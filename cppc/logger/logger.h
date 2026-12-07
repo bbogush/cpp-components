@@ -38,11 +38,15 @@ enum class Output : uint8_t {
 
 constexpr Output operator|(Output lhs, Output rhs) noexcept
 {
+    // A combination of flags is not a named enumerator, which the analyzer reports.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     return static_cast<Output>(std::to_underlying(lhs) | std::to_underlying(rhs));
 }
 
 constexpr Output operator&(Output lhs, Output rhs) noexcept
 {
+    // A combination of flags is not a named enumerator, which the analyzer reports.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     return static_cast<Output>(std::to_underlying(lhs) & std::to_underlying(rhs));
 }
 

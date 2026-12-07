@@ -110,6 +110,7 @@
       "displayName": "Clang-Tidy (static analysis)",
       "inherits": "debug",
       "cacheVariables": {
+        "BUILD_TESTING": "ON",
         "ENABLE_CLANG_TIDY": "ON"
       }
     },
@@ -118,6 +119,7 @@
       "displayName": "Cppcheck (static analysis)",
       "inherits": "debug",
       "cacheVariables": {
+        "BUILD_TESTING": "ON",
         "ENABLE_CPPCHECK": "ON"
       }
     },

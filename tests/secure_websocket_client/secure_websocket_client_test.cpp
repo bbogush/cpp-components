@@ -1086,7 +1086,7 @@ TEST(SecureWebSocketClientTest, write_now_rejects_when_all_slots_are_in_use)
 
     const auto slot_count = SecureWebSocketClient::get_write_slot_count();
     // In one executor callback no write can complete, so every message holds its slot.
-    const auto results = run_on_executor(executor, [&client, slot_count]() {
+    const auto results = run_on_executor(executor, [&client]() {
         std::vector<std::error_code> codes;
         for (size_t i = 0; i <= slot_count; ++i) {
             codes.push_back(client->write_now(as_span(std::to_string(i))));
@@ -1184,7 +1184,7 @@ TEST(ReconnectingSecureWebSocketClientTest, reconnects_after_unexpected_disconne
     auto first_connected_future = first_connected.get_future().share();
     auto second_connected_future = second_connected.get_future().share();
     std::atomic<int> connect_count { 0 };
-    client->connect([port_string](auto ready) { ready("localhost", port_string, "/"); },
+    client->connect([port_string](const auto &ready) { ready("localhost", port_string, "/"); },
         [&connect_count, &first_connected, &second_connected](const std::error_code &ec) {
             if (ec) {
                 return;
@@ -1295,7 +1295,7 @@ TEST(ReconnectingSecureWebSocketClientTest, reconnects_after_initial_connect_fai
 
     std::promise<void> connected;
     const auto connected_future = connected.get_future().share();
-    client->connect([port_string](auto ready) { ready("localhost", port_string, "/"); },
+    client->connect([port_string](const auto &ready) { ready("localhost", port_string, "/"); },
         [&connected](const std::error_code &ec) {
             if (!ec) {
                 connected.set_value();
@@ -1336,7 +1336,7 @@ TEST(ReconnectingSecureWebSocketClientTest, close_stops_reconnect_attempts)
     std::promise<std::error_code> first_connect_result;
     const auto first_connect_result_future = first_connect_result.get_future().share();
     std::atomic<int> connect_handler_calls { 0 };
-    client->connect([port_string](auto ready) { ready("127.0.0.1", port_string, "/"); },
+    client->connect([port_string](const auto &ready) { ready("127.0.0.1", port_string, "/"); },
         [&connect_handler_calls, &first_connect_result](const std::error_code &ec) {
             if (connect_handler_calls.fetch_add(1) == 0) {
                 first_connect_result.set_value(ec);
@@ -1397,7 +1397,7 @@ TEST(ReconnectingSecureWebSocketClientTest, prepares_new_resource_after_unexpect
     std::atomic<int> connect_count { 0 };
 
     client->connect(
-        [&prepare_count, port_string](auto ready) {
+        [&prepare_count, port_string](const auto &ready) {
             const auto count = prepare_count.fetch_add(1) + 1;
             ready("localhost", port_string, "/key-" + std::to_string(count));
         },

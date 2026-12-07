@@ -269,6 +269,8 @@ TEST_F(LoggerTest, init_rejects_invalid_config)
     EXPECT_EQ(logger::init(config), std::errc::invalid_argument);
 
     config = make_config("app.log");
+    // An invalid value on purpose.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     config.output = static_cast<logger::Output>(42);
     EXPECT_EQ(logger::init(config), std::errc::invalid_argument);
 

@@ -26,7 +26,9 @@ if(NOT _jobs OR _jobs EQUAL 0)
   endif()
 endif()
 
-message(STATUS "Running clang-tidy on ${CLANG_TIDY_SOURCE_DIR}/cppc/ (${_jobs} jobs)")
+set(_project_dirs "${CLANG_TIDY_SOURCE_DIR}/(cppc|tests)/")
+message(STATUS "Running clang-tidy on ${CLANG_TIDY_SOURCE_DIR}/cppc/ and tests/ (${_jobs} jobs)")
 execute_process(
-  COMMAND "${RUN_CLANG_TIDY_EXECUTABLE}" -p "${CLANG_TIDY_BINARY_DIR}" -j "${_jobs}" cppc/
+  COMMAND "${RUN_CLANG_TIDY_EXECUTABLE}" -p "${CLANG_TIDY_BINARY_DIR}" -j "${_jobs}"
+          "-header-filter=${_project_dirs}" "${_project_dirs}"
   WORKING_DIRECTORY "${CLANG_TIDY_SOURCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
