@@ -27,6 +27,7 @@ add_library(
   timer/timer.cpp
   secure_websocket_client/secure_websocket_client.cpp
   secure_websocket_client/reconnecting_secure_websocket_client.cpp
+  https_client/https_client.cpp
   https_client_async/https_client_async.cpp
   https_multiplex_client/https_multiplex_client.cpp
   logger/logger.cpp)
