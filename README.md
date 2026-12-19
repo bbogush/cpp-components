@@ -191,13 +191,32 @@ May need to disable CPU scaling:
 sudo cpupower frequency-set -g performance
 ```
 
-Optional Linux `perf` wrapping (may need elevated privileges):
+List benchmark tests:
 
 ```bash
-sudo perf stat ./build/benchmarks/secure_websocket_client_read_benchmark
-sudo perf record -g ./build/benchmarks/secure_websocket_client_read_benchmark
-sudo perf report
-sudo perf report --stdio > perf_report.txt
+./build/benchmarks/<binary> --benchmark_list_tests
+```
+
+Run specific benchmark test:
+
+```bash
+./build/benchmarks/<binary> --benchmark_filter='^<test name>$' --benchmark_repetitions=10
+```
+
+Debug benchmarks with `perf`:
+
+```bash
+
+# allow profiling for unprivileged users
+sudo sysctl kernel.perf_event_paranoid=1
+
+# expose kernel symbol addresses (/proc/kallsyms) to unprivileged users
+sudo sysctl kernel.kptr_restrict=0
+
+perf stat ./build/benchmarks/<binary>
+perf record -g ./build/benchmarks/<binary>
+perf report
+perf report --stdio > perf_report.txt
 ```
 
 ## Coverage
