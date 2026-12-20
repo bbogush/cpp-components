@@ -11,6 +11,7 @@
 #include <pthread.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <system_error>
@@ -27,8 +28,12 @@ public:
     // Neither constructor starts the executor nor can fail; call start().
     // Executor without a doorbell; ring() is a no-op.
     Executor();
-    // Executor that runs doorbell_handler on its thread after ring().
-    explicit Executor(DoorbellHandler doorbell_handler);
+    // Executor that runs doorbell_handler on its thread after ring(). With a nonzero spin_time
+    // it keeps polling for rings until spin_time has passed since the handler last ran, and only
+    // then sleeps on the doorbell. A producer that rings within that time makes no syscall. The
+    // executor thread stays busy while it polls, and other callbacks still run in between.
+    explicit Executor(DoorbellHandler doorbell_handler,
+        std::chrono::nanoseconds spin_time = std::chrono::nanoseconds { 0 });
     ~Executor();
     Executor(const Executor &) = delete;
     Executor(Executor &&) = delete;
@@ -48,9 +53,16 @@ public:
 
     // Wakes the executor to run the doorbell handler; call after pushing to a queue the
     // handler drains. Thread-safe, wait-free, no allocation. Writes to an eventfd only when
-    // the executor is waiting on the doorbell, so a busy executor costs no syscall.
+    // the executor is waiting on the doorbell, so a busy or polling executor costs no syscall.
     // No-op without a doorbell handler or before start().
     void ring() noexcept;
+
+    // Number of times ring() woke the executor from its sleep on the doorbell. Each wake-up costs
+    // the ringing thread a syscall.
+    uint64_t get_wakeup_count() const noexcept
+    {
+        return wakeup_count.load(std::memory_order_relaxed);
+    }
 
     inline boost::asio::io_context &get_context()
     {
@@ -79,12 +91,21 @@ public:
     }
 
 private:
+    // The executor sets idle while it is awake and armed before it sleeps on the doorbell.
+    // ring() sets rung.
+    enum class DoorbellState : uint8_t {
+        idle,
+        rung,
+        armed,
+    };
+
     void run() noexcept;
     std::error_code setup_doorbell();
     void start_doorbell_wait();
     void handle_doorbell(const boost::system::error_code &ec);
-    void run_doorbell_handler();
-    void write_doorbell() const noexcept;
+    void poll_doorbell();
+    void post_poll_doorbell();
+    void write_doorbell() noexcept;
 
     boost::asio::io_context io_context;
     // Declared after io_context so it is destroyed (and its eventfd closed) first.
@@ -95,13 +116,19 @@ private:
     pthread_t thread_handle {};
     std::thread::id thread_id {};
     DoorbellHandler doorbell_handler;
+    std::chrono::nanoseconds spin_time;
     int doorbell_fd = -1;
 
     std::atomic<bool> is_start_called { false };
     std::atomic<bool> is_started { false };
     std::atomic<bool> is_stopping { false };
-    std::atomic<bool> doorbell_armed { false };
-    uint64_t doorbell_counter = 0; // executor thread only
+    std::atomic<DoorbellState> doorbell_state { DoorbellState::idle };
+    std::atomic<uint64_t> wakeup_count { 0 };
+    // Executor thread only.
+    uint64_t doorbell_counter = 0;
+    bool is_polling = false;
+    bool doorbell_work_remains = false;
+    std::chrono::steady_clock::time_point spin_deadline;
 };
 
 } // namespace cppc::executor
