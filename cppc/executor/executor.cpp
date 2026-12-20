@@ -21,10 +21,11 @@ Executor::Executor() : Executor(DoorbellHandler {})
 {
 }
 
-Executor::Executor(DoorbellHandler doorbell_handler) :
+Executor::Executor(DoorbellHandler doorbell_handler, std::chrono::nanoseconds spin_time) :
     // CONCURRENCY_HINT_1 - avoid redundant locking if only one thread runs the io_context
     io_context(BOOST_ASIO_CONCURRENCY_HINT_1), doorbell(io_context),
-    work(boost::asio::make_work_guard(io_context)), doorbell_handler(std::move(doorbell_handler))
+    work(boost::asio::make_work_guard(io_context)), doorbell_handler(std::move(doorbell_handler)),
+    spin_time(spin_time)
 {
 }
 
@@ -98,7 +99,7 @@ void Executor::stop(bool is_force_stop)
         if (doorbell_fd >= 0) {
             // The pending doorbell wait is outstanding work; cancel it so run() can return.
             boost::asio::post(io_context, [this]() {
-                doorbell_armed.store(false, std::memory_order_relaxed);
+                doorbell_state.store(DoorbellState::idle, std::memory_order_relaxed);
                 boost::system::error_code ec;
                 doorbell.cancel(ec);
             });
@@ -188,11 +189,12 @@ int Executor::get_max_priority()
 
 void Executor::ring() noexcept
 {
-    // Both sides use read-modify-write on doorbell_armed, so they are totally ordered:
-    // if this exchange comes after the executor arms, it reads true and wakes the executor;
-    // if it comes before, the executor's arming exchange acquires it and the handler sees
-    // the item pushed before this call.
-    if (doorbell_armed.exchange(false, std::memory_order_acq_rel)) {
+    // Both sides use read-modify-write on doorbell_state, so they are totally ordered. If this
+    // exchange comes after the executor arms, it reads armed and wakes the executor. If it comes
+    // before, the executor's next exchange reads rung and acquires the item pushed before this
+    // call, and the executor runs the handler.
+    if (doorbell_state.exchange(DoorbellState::rung, std::memory_order_acq_rel) ==
+        DoorbellState::armed) {
         write_doorbell();
     }
 }
@@ -215,7 +217,7 @@ std::error_code Executor::setup_doorbell()
     doorbell_fd = fd;
     // Armed from the start: a ring() before the first wait writes the eventfd, and the wait
     // completes as soon as the thread runs it.
-    doorbell_armed.store(true, std::memory_order_release);
+    doorbell_state.store(DoorbellState::armed, std::memory_order_release);
     start_doorbell_wait();
     return {};
 }
@@ -233,39 +235,80 @@ void Executor::handle_doorbell(const boost::system::error_code &ec)
         if (ec != boost::asio::error::operation_aborted) {
             CPPC_LOG_ERROR("Executor doorbell: {}", ec.message());
         }
-        doorbell_armed.store(false, std::memory_order_relaxed);
+        doorbell_state.store(DoorbellState::idle, std::memory_order_relaxed);
         return;
     }
 
     // Once stopping, pending items are not handled and no new wait is started (the cancel
     // posted by stop() may have run already).
     if (is_stopping.load(std::memory_order_acquire)) {
-        doorbell_armed.store(false, std::memory_order_relaxed);
+        doorbell_state.store(DoorbellState::idle, std::memory_order_relaxed);
         return;
     }
 
-    run_doorbell_handler();
+    // A ring that came while the executor was arming wakes it while it still polls. The
+    // polling then handles that ring.
+    if (!is_polling) {
+        is_polling = true;
+        poll_doorbell();
+    }
     // The handler itself may have called stop().
     if (!is_stopping.load(std::memory_order_acquire)) {
         start_doorbell_wait();
     }
 }
 
-void Executor::run_doorbell_handler()
+void Executor::poll_doorbell()
 {
-    // Arm before draining, so an item pushed after the handler's last check rings again.
-    // An exchange, not a store: see ring().
-    doorbell_armed.exchange(true, std::memory_order_acq_rel);
-
-    if (doorbell_handler()) {
-        // Work remains: come back after other ready handlers instead of starving them.
-        doorbell_armed.store(false, std::memory_order_relaxed);
-        write_doorbell();
+    if (is_stopping.load(std::memory_order_acquire)) {
+        is_polling = false;
+        return;
     }
+
+    // Idle before the handler drains, so an item pushed after its last check leaves rung. An
+    // exchange, not a store: see ring(). A load first, so that polling without rings leaves the
+    // cache line shared with the ringing threads instead of taking it on every step.
+    const bool is_rung = doorbell_state.load(std::memory_order_relaxed) == DoorbellState::rung &&
+        doorbell_state.exchange(DoorbellState::idle, std::memory_order_acq_rel) ==
+            DoorbellState::rung;
+    if (!is_rung && !doorbell_work_remains) {
+        if (spin_time.count() > 0 && std::chrono::steady_clock::now() < spin_deadline) {
+            post_poll_doorbell();
+            return;
+        }
+        if (doorbell_state.exchange(DoorbellState::armed, std::memory_order_acq_rel) !=
+            DoorbellState::rung) {
+            // Sleeps until a ring writes the eventfd that start_doorbell_wait() waits on.
+            is_polling = false;
+            return;
+        }
+        // A ring came after the idle exchange above, and this exchange took it. Back to idle
+        // before the drain, so that rings during the drain and the spin after it make no
+        // syscall. An exchange, not a store: a ring between the two exchanges may have pushed
+        // an item, and it must be visible to the drain.
+        doorbell_state.exchange(DoorbellState::idle, std::memory_order_acq_rel);
+    }
+
+    doorbell_work_remains = doorbell_handler();
+    if (spin_time.count() > 0) {
+        // Saturates, so a spin_time near its maximum means always spin instead of overflowing.
+        const auto now = std::chrono::steady_clock::now();
+        spin_deadline = spin_time < std::chrono::steady_clock::time_point::max() - now ?
+            now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(spin_time) :
+            std::chrono::steady_clock::time_point::max();
+    }
+    // Comes back after other ready handlers instead of starving them.
+    post_poll_doorbell();
 }
 
-void Executor::write_doorbell() const noexcept
+void Executor::post_poll_doorbell()
 {
+    post([this]() { poll_doorbell(); });
+}
+
+void Executor::write_doorbell() noexcept
+{
+    wakeup_count.fetch_add(1, std::memory_order_relaxed);
     const uint64_t one = 1;
     // eventfd write fails only if the counter would overflow, which ring() cannot reach,
     // so a failure is ignored. The result must still be used: write() is warn_unused_result.

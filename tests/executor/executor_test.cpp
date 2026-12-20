@@ -5,6 +5,7 @@
 
 #include "cppc/executor/executor.h"
 
+#include <boost/asio/steady_timer.hpp>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -24,6 +25,52 @@ template<typename T>
 bool wait_ready(const std::shared_future<T> &future)
 {
     return future.wait_for(wait_timeout) == std::future_status::ready;
+}
+
+// Waits until predicate() holds or wait_timeout passes. Returns predicate().
+template<typename Predicate>
+bool wait_until(Predicate predicate)
+{
+    const auto deadline = std::chrono::steady_clock::now() + wait_timeout;
+    while (!predicate() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    return predicate();
+}
+
+// Pushes item_count items one at a time and waits for the handler to take each before pushing the
+// next. No later ring covers for a lost one, so every ring must wake the handler. Every other push
+// follows the handler at once, to race with the executor arming right after it. The delay before
+// the others sweeps to past a short spin_time, to race with the executor polling, arming at the
+// end of its spin, and sleeping.
+void expect_no_lost_wakeups(std::chrono::nanoseconds spin_time)
+{
+    constexpr uint64_t item_count = 20'000;
+    std::atomic<uint64_t> produced { 0 };
+    std::atomic<uint64_t> consumed { 0 };
+
+    cppc::executor::Executor executor { [&produced, &consumed]() {
+                                           consumed.store(produced.load(std::memory_order_acquire),
+                                               std::memory_order_release);
+                                           return false;
+                                       },
+        spin_time };
+    ASSERT_FALSE(executor.start());
+
+    for (uint64_t item = 1; item <= item_count; ++item) {
+        // A busy wait, because a sleep this short would oversleep by the timer slack.
+        const auto push_time = std::chrono::steady_clock::now() +
+            std::chrono::microseconds { item % 2 * (item % 40) };
+        while (std::chrono::steady_clock::now() < push_time) {}
+        produced.store(item, std::memory_order_release);
+        executor.ring();
+        ASSERT_TRUE(wait_until([&consumed, item]() {
+            return consumed.load(std::memory_order_acquire) == item;
+        })) << "wake-up lost for item "
+            << item;
+    }
+
+    executor.stop();
 }
 
 } // namespace
@@ -356,36 +403,13 @@ TEST(ExecutorTest, doorbell_handler_runs_again_while_work_remains)
 
 TEST(ExecutorTest, doorbell_does_not_lose_wakeups)
 {
-    constexpr uint64_t item_count = 200'000;
-    std::atomic<uint64_t> produced { 0 };
-    std::atomic<uint64_t> consumed { 0 };
+    expect_no_lost_wakeups(std::chrono::nanoseconds { 0 });
+}
 
-    cppc::executor::Executor executor { [&produced, &consumed]() {
-        consumed.store(produced.load(std::memory_order_acquire), std::memory_order_release);
-        return false;
-    } };
-    ASSERT_FALSE(executor.start());
-
-    std::thread producer([&executor, &produced]() {
-        for (uint64_t i = 0; i < item_count; ++i) {
-            produced.fetch_add(1, std::memory_order_release);
-            executor.ring();
-            if (i % 64 == 0) {
-                // Let the executor go idle so both the armed and the busy paths are hit.
-                std::this_thread::yield();
-            }
-        }
-    });
-    producer.join();
-
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds { 5 };
-    while (consumed.load(std::memory_order_acquire) != item_count &&
-        std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::yield();
-    }
-
-    EXPECT_EQ(consumed.load(), item_count);
-    executor.stop();
+TEST(ExecutorTest, spinning_doorbell_does_not_lose_wakeups)
+{
+    // Short enough that the executor also goes to sleep while the producer yields.
+    expect_no_lost_wakeups(std::chrono::microseconds { 20 });
 }
 
 TEST(ExecutorTest, graceful_stop_with_doorbell_handler_does_not_hang)
@@ -496,6 +520,186 @@ TEST(ExecutorTest, doorbell_handler_with_remaining_work_is_not_called_after_stop
 
     executor.stop();
     EXPECT_EQ(calls.load(), 1);
+}
+
+TEST(ExecutorTest, ring_wakes_idle_executor_without_spin)
+{
+    std::atomic<int> pushed { 0 };
+    std::atomic<int> handled { 0 };
+
+    cppc::executor::Executor executor { [&pushed, &handled]() {
+        handled.store(pushed.load());
+        return false;
+    } };
+    ASSERT_FALSE(executor.start());
+
+    for (int i = 1; i <= 2; ++i) {
+        pushed.store(i);
+        executor.ring();
+        ASSERT_TRUE(wait_until([&handled, i]() { return handled.load() == i; }));
+        // Let the executor go to sleep on the doorbell.
+        std::this_thread::sleep_for(std::chrono::milliseconds { 50 });
+    }
+
+    EXPECT_EQ(executor.get_wakeup_count(), 2U);
+    executor.stop();
+}
+
+TEST(ExecutorTest, spinning_executor_handles_rings_without_wakeups)
+{
+    constexpr int ring_count = 20;
+    std::atomic<int> pushed { 0 };
+    std::atomic<int> handled { 0 };
+
+    cppc::executor::Executor executor { [&pushed, &handled]() {
+                                           handled.store(pushed.load());
+                                           return false;
+                                       },
+        std::chrono::seconds { 10 } };
+    ASSERT_FALSE(executor.start());
+
+    // The first ring wakes the executor, which then polls for the rest of the test.
+    for (int i = 1; i <= ring_count; ++i) {
+        pushed.store(i);
+        executor.ring();
+        ASSERT_TRUE(wait_until([&handled, i]() { return handled.load() == i; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds { 1 });
+    }
+
+    EXPECT_EQ(executor.get_wakeup_count(), 1U);
+    executor.stop();
+}
+
+TEST(ExecutorTest, maximum_spin_time_spins_without_overflow)
+{
+    constexpr int ring_count = 5;
+    std::atomic<int> pushed { 0 };
+    std::atomic<int> handled { 0 };
+
+    cppc::executor::Executor executor { [&pushed, &handled]() {
+                                           handled.store(pushed.load());
+                                           return false;
+                                       },
+        std::chrono::nanoseconds::max() };
+    ASSERT_FALSE(executor.start());
+
+    // An overflowing spin deadline would lie in the past, so every ring would wake a sleeping
+    // executor.
+    for (int i = 1; i <= ring_count; ++i) {
+        pushed.store(i);
+        executor.ring();
+        ASSERT_TRUE(wait_until([&handled, i]() { return handled.load() == i; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds { 1 });
+    }
+
+    EXPECT_EQ(executor.get_wakeup_count(), 1U);
+    executor.stop();
+}
+
+TEST(ExecutorTest, spinning_executor_sleeps_after_spin_time)
+{
+    std::atomic<int> pushed { 0 };
+    std::atomic<int> handled { 0 };
+
+    cppc::executor::Executor executor { [&pushed, &handled]() {
+                                           handled.store(pushed.load());
+                                           return false;
+                                       },
+        std::chrono::milliseconds { 1 } };
+    ASSERT_FALSE(executor.start());
+
+    for (int i = 1; i <= 2; ++i) {
+        pushed.store(i);
+        executor.ring();
+        ASSERT_TRUE(wait_until([&handled, i]() { return handled.load() == i; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds { 50 });
+    }
+
+    EXPECT_EQ(executor.get_wakeup_count(), 2U);
+    executor.stop();
+}
+
+TEST(ExecutorTest, spinning_executor_runs_posted_callbacks_and_timers)
+{
+    std::atomic<bool> handled { false };
+    cppc::executor::Executor executor { [&handled]() {
+                                           handled.store(true);
+                                           return false;
+                                       },
+        std::chrono::seconds { 10 } };
+    ASSERT_FALSE(executor.start());
+
+    executor.ring();
+    ASSERT_TRUE(wait_until([&handled]() { return handled.load(); }));
+
+    std::promise<void> posted;
+    const auto posted_future = posted.get_future().share();
+    executor.post([&posted]() { posted.set_value(); });
+    ASSERT_TRUE(wait_ready(posted_future));
+
+    std::promise<void> fired;
+    const auto fired_future = fired.get_future().share();
+    boost::asio::steady_timer timer(executor.get_context());
+    executor.post([&timer, &fired]() {
+        timer.expires_after(std::chrono::milliseconds { 1 });
+        timer.async_wait([&fired](const boost::system::error_code &) { fired.set_value(); });
+    });
+    ASSERT_TRUE(wait_ready(fired_future));
+
+    executor.stop();
+}
+
+TEST(ExecutorTest, spinning_doorbell_handler_runs_again_while_work_remains)
+{
+    constexpr int batch_count = 5;
+    std::atomic<int> remaining { 0 };
+    std::promise<void> drained;
+    const auto drained_future = drained.get_future().share();
+
+    cppc::executor::Executor executor { [&remaining, &drained]() {
+                                           if (remaining.load() == 0) {
+                                               return false;
+                                           }
+                                           if (remaining.fetch_sub(1) == 1) {
+                                               drained.set_value();
+                                               return false;
+                                           }
+                                           return true;
+                                       },
+        std::chrono::seconds { 10 } };
+    ASSERT_FALSE(executor.start());
+
+    remaining.store(batch_count);
+    executor.ring();
+
+    ASSERT_TRUE(wait_ready(drained_future));
+    EXPECT_EQ(remaining.load(), 0);
+    EXPECT_EQ(executor.get_wakeup_count(), 1U);
+    executor.stop();
+}
+
+TEST(ExecutorTest, graceful_stop_of_spinning_executor_does_not_hang)
+{
+    std::atomic<bool> handled { false };
+    std::promise<void> stopped;
+    const auto stopped_future = stopped.get_future().share();
+
+    cppc::executor::Executor executor { [&handled]() {
+                                           handled.store(true);
+                                           return false;
+                                       },
+        std::chrono::seconds { 10 } };
+    ASSERT_FALSE(executor.start());
+    executor.ring();
+    ASSERT_TRUE(wait_until([&handled]() { return handled.load(); }));
+
+    std::thread stopper([&executor, &stopped]() {
+        executor.stop();
+        stopped.set_value();
+    });
+
+    ASSERT_TRUE(wait_ready(stopped_future));
+    stopper.join();
 }
 
 TEST(ExecutorTest, start_rejects_second_start)
