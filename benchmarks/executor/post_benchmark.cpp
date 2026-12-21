@@ -50,6 +50,8 @@ protected:
 
 BENCHMARK_DEFINE_F(PostFixture, post_throughput)(benchmark::State &state)
 {
+    // The loop variable only drives the iterations, which is Google Benchmark's idiom.
+    // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     for (auto _ : state) {
         std::atomic<int> completions { 0 };
 

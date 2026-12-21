@@ -83,10 +83,12 @@ protected:
 BENCHMARK_DEFINE_F(ReadFixture, read_throughput)(benchmark::State &state)
 {
     if (!setup_error.empty()) {
-        state.SkipWithError(setup_error.c_str());
+        state.SkipWithError(setup_error);
         return;
     }
 
+    // The loop variable only drives the iterations, which is Google Benchmark's idiom.
+    // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     for (auto _ : state) {
         messages_received = 0;
         measuring = true;

@@ -99,8 +99,8 @@ CMake is the build system. Presets are defined in `CMakePresets.json`:
 | `tests-tsan`              | `build/tests-tsan`              | Inherits `tsan` with unit tests enabled                         |
 | `tests-valgrind-memcheck` | `build/tests-valgrind-memcheck` | Inherits `debug` with unit tests under Valgrind Memcheck        |
 | `tests-coverage`          | `build/tests-coverage`          | Inherits `debug` with tests and coverage instrumentation        |
-| `clang-tidy`              | `build/clang-tidy`              | Inherits `debug` with unit tests and clang-tidy                 |
-| `cppcheck`                | `build/cppcheck`                | Inherits `debug` with unit tests and cppcheck                   |
+| `clang-tidy`              | `build/clang-tidy`              | Inherits `debug` with unit tests, benchmarks and clang-tidy     |
+| `cppcheck`                | `build/cppcheck`                | Inherits `debug` with unit tests, benchmarks and cppcheck       |
 | `benchmarks`              | `build/benchmarks`              | Inherits `relwithdebinfo` with Google Benchmark targets enabled |
 
 From inside the container (or locally with CMake installed):
@@ -241,10 +241,10 @@ The last step writes an HTML report to `build/tests-coverage/tests-coverage-repo
 ## Clang-Tidy
 
 Static analysis uses [clang-tidy](https://clang.llvm.org/extra/clang-tidy/) with the project
-`.clang-tidy` config. Analysis is scoped to `cppc/` and `tests/`, including their headers, and uses
-`compile_commands.json` from the `clang-tidy` preset (included in the Docker image). Tests are
-analyzed because they are the only sources that include header-only components, and they instantiate
-templates with real types.
+`.clang-tidy` config. Analysis is scoped to `cppc/`, `tests/` and `benchmarks/`, including their
+headers, and uses `compile_commands.json` from the `clang-tidy` preset (included in the Docker
+image). Tests are analyzed because they are the only sources that include header-only components,
+and they instantiate templates with real types.
 
 Configure, then run the `clang-tidy` build preset:
 
@@ -263,10 +263,11 @@ cmake --build --preset clang-tidy
 
 ## Cppcheck
 
-Static analysis uses [Cppcheck](https://cppcheck.sourceforge.io/). Analysis is scoped to `cppc/` and
-`tests/`, for the same reason as clang-tidy, and uses `compile_commands.json` from the `cppcheck`
-preset (included in the Docker image). Enabled severities are warning, style, performance, and
-portability. Findings fail the build.
+Static analysis uses [Cppcheck](https://cppcheck.sourceforge.io/). Analysis is scoped to `cppc/`,
+`tests/` and `benchmarks/`, for the same reason as clang-tidy, and uses `compile_commands.json` from
+the `cppcheck` preset (included in the Docker image). Enabled severities are warning, style,
+performance, and portability. Findings in fetched dependencies are suppressed. Other findings fail
+the build.
 
 Configure, then run the `cppcheck` build preset:
 

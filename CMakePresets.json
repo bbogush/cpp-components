@@ -111,6 +111,7 @@
       "inherits": "debug",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
+        "BUILD_BENCHMARKS": "ON",
         "ENABLE_CLANG_TIDY": "ON"
       }
     },
@@ -120,6 +121,7 @@
       "inherits": "debug",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
+        "BUILD_BENCHMARKS": "ON",
         "ENABLE_CPPCHECK": "ON"
       }
     },

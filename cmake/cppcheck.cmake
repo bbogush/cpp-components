@@ -26,11 +26,14 @@ if(NOT _jobs OR _jobs EQUAL 0)
   endif()
 endif()
 
-# googletest library config lets cppcheck parse the TEST() macros.
+# googletest library config lets cppcheck parse the TEST() macros. Findings in the headers of
+# fetched dependencies are not ours to fix.
 message(STATUS "Running cppcheck")
 execute_process(
   COMMAND
     "${CPPCHECK_EXECUTABLE}" --project=${_compile_commands}
     "--file-filter=${CPPCHECK_SOURCE_DIR}/cppc/*" "--file-filter=${CPPCHECK_SOURCE_DIR}/tests/*"
-    --library=googletest --enable=warning,style,performance,portability --inline-suppr
-    --error-exitcode=1 --quiet -j ${_jobs} COMMAND_ERROR_IS_FATAL ANY)
+    "--file-filter=${CPPCHECK_SOURCE_DIR}/benchmarks/*"
+    "--suppress=*:${CPPCHECK_BINARY_DIR}/_deps/*" --library=googletest
+    --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 --quiet -j
+    ${_jobs} COMMAND_ERROR_IS_FATAL ANY)

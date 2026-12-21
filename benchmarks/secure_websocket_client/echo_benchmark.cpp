@@ -82,12 +82,14 @@ protected:
 BENCHMARK_DEFINE_F(EchoFixture, write_and_receive)(benchmark::State &state)
 {
     if (!setup_error.empty()) {
-        state.SkipWithError(setup_error.c_str());
+        state.SkipWithError(setup_error);
         return;
     }
 
     const std::string payload(benchmark_payload);
 
+    // The loop variable only drives the iterations, which is Google Benchmark's idiom.
+    // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     for (auto _ : state) {
         {
             std::lock_guard<std::mutex> lock(mutex);
