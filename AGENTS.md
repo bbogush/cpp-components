@@ -3,6 +3,12 @@
 ## General Rules
 
 - Follow existing project architecture and conventions.
+- Prefer algorithms and containers from the standard library or a library the project already uses
+  over custom implementations, unless a benchmark shows the difference matters (for example,
+  `std::ranges::sort` over a counting sort, `std::ranges::transform` or `std::ranges::any_of` over a
+  hand-written loop).
+- Implement a well-known algorithm or data structure as a reusable generic component, in its
+  standard terms. Keep the project's meaning in a thin layer that uses it.
 - Follow design documents in doc/design if available. Update design documents if implementation and
   design diverge or new functionality added.
 - Follow [CODE_STYLE.md](CODE_STYLE.md) for all C++ code. Key rules to check before writing any C++:
