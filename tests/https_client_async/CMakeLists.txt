@@ -16,6 +16,6 @@ set_target_properties(https_client_async_test PROPERTIES RUNTIME_OUTPUT_DIRECTOR
                                                          "${CMAKE_BINARY_DIR}")
 
 gtest_discover_tests(
-  https_client_async_test
+  https_client_async_test DISCOVERY_TIMEOUT ${TEST_DISCOVERY_TIMEOUT}
   PROPERTIES
   TIMEOUT 120)

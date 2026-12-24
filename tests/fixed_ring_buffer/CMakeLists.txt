@@ -9,6 +9,6 @@ set_target_properties(fixed_ring_buffer_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY
                                                         "${CMAKE_BINARY_DIR}")
 
 gtest_discover_tests(
-  fixed_ring_buffer_test
+  fixed_ring_buffer_test DISCOVERY_TIMEOUT ${TEST_DISCOVERY_TIMEOUT}
   PROPERTIES
   TIMEOUT 120)

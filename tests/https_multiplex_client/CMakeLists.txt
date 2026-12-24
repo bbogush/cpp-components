@@ -16,6 +16,6 @@ set_target_properties(https_multiplex_client_test PROPERTIES RUNTIME_OUTPUT_DIRE
                                                              "${CMAKE_BINARY_DIR}")
 
 gtest_discover_tests(
-  https_multiplex_client_test
+  https_multiplex_client_test DISCOVERY_TIMEOUT ${TEST_DISCOVERY_TIMEOUT}
   PROPERTIES
   TIMEOUT 120)

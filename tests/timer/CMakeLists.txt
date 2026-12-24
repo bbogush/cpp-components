@@ -8,6 +8,6 @@ target_link_libraries(timer_test PRIVATE cppc)
 set_target_properties(timer_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 gtest_discover_tests(
-  timer_test
+  timer_test DISCOVERY_TIMEOUT ${TEST_DISCOVERY_TIMEOUT}
   PROPERTIES
   TIMEOUT 120)

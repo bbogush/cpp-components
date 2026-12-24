@@ -7,4 +7,4 @@ target_link_libraries(csr_matrix_test PRIVATE cppc)
 
 set_target_properties(csr_matrix_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
-gtest_discover_tests(csr_matrix_test)
+gtest_discover_tests(csr_matrix_test DISCOVERY_TIMEOUT ${TEST_DISCOVERY_TIMEOUT})

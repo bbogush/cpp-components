@@ -16,6 +16,6 @@ set_target_properties(secure_websocket_client_test PROPERTIES RUNTIME_OUTPUT_DIR
                                                               "${CMAKE_BINARY_DIR}")
 
 gtest_discover_tests(
-  secure_websocket_client_test
+  secure_websocket_client_test DISCOVERY_TIMEOUT ${TEST_DISCOVERY_TIMEOUT}
   PROPERTIES
   TIMEOUT 120)

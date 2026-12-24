@@ -8,6 +8,6 @@ target_link_libraries(seqlock_test PRIVATE cppc)
 set_target_properties(seqlock_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 gtest_discover_tests(
-  seqlock_test
+  seqlock_test DISCOVERY_TIMEOUT ${TEST_DISCOVERY_TIMEOUT}
   PROPERTIES
   TIMEOUT 120)
