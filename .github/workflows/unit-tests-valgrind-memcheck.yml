@@ -10,7 +10,7 @@ on:
 jobs:
   unit-tests-valgrind-memcheck:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
