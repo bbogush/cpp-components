@@ -18,9 +18,9 @@ namespace cppc::spsc_ring {
 // Bounded FIFO queue between one producer thread and one consumer thread. Push and pop are
 // wait-free and never allocate. Elements are copied in and out, so T must be trivially copyable.
 //
-// try_push() is called from the producer thread only. try_pop() and is_empty() are called from the
-// consumer thread only. A side may move to another thread if the handover synchronizes, for
-// example through a thread start or join.
+// try_push() and get_free_space() are called from the producer thread only. try_pop() and
+// is_empty() are called from the consumer thread only. A side may move to another thread if the
+// handover synchronizes, for example through a thread start or join.
 //
 // head and tail are counters that only increase, so with 64 bits they never wrap in practice. Each
 // side keeps a copy of the other side's counter and reloads it only when the ring looks full or
@@ -62,6 +62,19 @@ public:
         // Release, so that the element is visible before its index.
         tail.store(current_tail + 1, std::memory_order_release);
         return true;
+    }
+
+    // The number of elements that can be pushed now. The consumer can only add room meanwhile, so
+    // that many pushes that follow all succeed, which lets a producer queue a group of elements
+    // all or nothing. Reads the consumer's counter, so call it once per group rather than once
+    // per push.
+    size_t get_free_space() noexcept
+    {
+        const uint64_t current_tail = tail.load(std::memory_order_relaxed);
+        // Acquire, as in try_push(), so that the consumer has finished reading the slots before
+        // they are reused.
+        cached_head = head.load(std::memory_order_acquire);
+        return static_cast<size_t>(capacity - (current_tail - cached_head));
     }
 
     // False when the ring is empty. value is then unchanged.

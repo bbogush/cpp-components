@@ -54,6 +54,7 @@ TEST(SpscRingTest, StartsEmpty)
     uint32_t value = 7;
 
     EXPECT_EQ(ring.get_capacity(), 4U);
+    EXPECT_EQ(ring.get_free_space(), 4U);
     EXPECT_TRUE(ring.is_empty());
     EXPECT_FALSE(ring.try_pop(value));
     EXPECT_EQ(value, 7U);
@@ -96,6 +97,27 @@ TEST(SpscRingTest, RejectsPushWhenFull)
         ASSERT_TRUE(ring.try_pop(value));
         EXPECT_EQ(value, expected);
     }
+}
+
+TEST(SpscRingTest, FreeSpaceFollowsPushesAndPops)
+{
+    SpscRing<uint32_t, 4> ring;
+
+    ASSERT_TRUE(ring.try_push(1));
+    ASSERT_TRUE(ring.try_push(2));
+    EXPECT_EQ(ring.get_free_space(), 2U);
+    ASSERT_TRUE(ring.try_push(3));
+    ASSERT_TRUE(ring.try_push(4));
+    EXPECT_EQ(ring.get_free_space(), 0U);
+
+    // Pops by the consumer are seen without a failed push first.
+    uint32_t value = 0;
+    ASSERT_TRUE(ring.try_pop(value));
+    ASSERT_TRUE(ring.try_pop(value));
+    EXPECT_EQ(ring.get_free_space(), 2U);
+    EXPECT_TRUE(ring.try_push(5));
+    EXPECT_TRUE(ring.try_push(6));
+    EXPECT_FALSE(ring.try_push(7));
 }
 
 TEST(SpscRingTest, WrapsAroundManyTimes)
@@ -165,4 +187,47 @@ TEST(SpscRingTest, TransfersEveryElementBetweenThreads)
 
     EXPECT_EQ(mismatches, 0U);
     EXPECT_TRUE(ring->is_empty());
+}
+
+TEST(SpscRingTest, PushesWithinFreeSpaceSucceedWhileTheConsumerPops)
+{
+    using Ring = SpscRing<Record, 8>;
+    constexpr uint64_t count = 200'000;
+    // Groups of 3 do not divide the capacity, so a group often finds only part of the room it
+    // needs.
+    constexpr uint64_t group = 3;
+    const auto ring = std::make_unique<Ring>();
+
+    uint64_t failed_pushes = 0;
+    std::thread producer([&ring, &failed_pushes]() {
+        for (uint64_t sequence = 0; sequence < count; sequence += group) {
+            while (ring->get_free_space() < group) {
+                std::this_thread::yield();
+            }
+            for (uint64_t i = sequence; i < sequence + group; ++i) {
+                if (!ring->try_push(Record::make(i))) {
+                    ++failed_pushes;
+                }
+            }
+        }
+    });
+
+    constexpr uint64_t pushed = (count + group - 1) / group * group;
+    uint64_t expected = 0;
+    uint64_t mismatches = 0;
+    Record record;
+    while (expected < pushed) {
+        if (!ring->try_pop(record)) {
+            std::this_thread::yield();
+            continue;
+        }
+        if (record != Record::make(expected)) {
+            ++mismatches;
+        }
+        ++expected;
+    }
+    producer.join();
+
+    EXPECT_EQ(failed_pushes, 0U);
+    EXPECT_EQ(mismatches, 0U);
 }
