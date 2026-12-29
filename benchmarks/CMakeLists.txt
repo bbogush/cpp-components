@@ -18,6 +18,7 @@ FetchContent_MakeAvailable(googlebenchmark)
 set(PROJECT_BENCHMARK_EXECUTABLES "")
 
 add_subdirectory(executor)
+add_subdirectory(timer_wheel)
 add_subdirectory(secure_websocket_client)
 
 set(BENCHMARK_RESULTS_DIR "${CMAKE_BINARY_DIR}/benchmark-results")
