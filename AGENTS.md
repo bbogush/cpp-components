@@ -26,6 +26,9 @@
 - Make only changes necessary to fulfill the task. Avoid unrelated refactoring.
 - Update tests and documentation when required by the changes.
 - If requirements are ambiguous, ask before guessing.
+- If a tool, package, or permission the task needs is missing or blocked (for example `perf` blocked
+  by `kernel.perf_event_paranoid`), stop and ask the user to install or enable it. Name the exact
+  command. Do not fall back to a weaker workaround without asking, and do not run `sudo` yourself.
 
 ## Workflow
 
